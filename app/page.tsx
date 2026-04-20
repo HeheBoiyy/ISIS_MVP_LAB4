@@ -30,6 +30,18 @@ type ActivityItem = {
   time: string
 }
 
+type CrmFilePayload = {
+  fileId: string
+  fileName: string
+  fileType: "document" | "image" | "video" | "archive"
+  sizeBytes: number
+  path: string
+  userEmail: string
+  deviceName: string
+  uploadedAt: string
+  syncStatus: "pending" | "in_progress" | "done" | "failed"
+}
+
 function detectFileType(name: string): "document" | "image" | "video" | "archive" {
   const ext = name.split(".").pop()?.toLowerCase() || ""
   if (["jpg", "jpeg", "png", "gif", "webp", "svg"].includes(ext)) return "image"
@@ -202,6 +214,40 @@ export default function FileManagerApp() {
     })
   }
 
+  const sendFileToCrm = async (payload: CrmFilePayload) => {
+    try {
+      const response = await fetch("/api/crm/file-created", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+
+      if (!response.ok) {
+        const details = await response.text()
+        console.log("[v0] CRM sync failed:", details)
+      }
+    } catch (error) {
+      console.log("[v0] CRM sync exception:", error)
+    }
+  }
+
+  const deleteFileInCrm = async (fileId: string) => {
+    try {
+      const response = await fetch("/api/crm/file-deleted", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId }),
+      })
+
+      if (!response.ok) {
+        const details = await response.text()
+        console.log("[v0] CRM delete sync failed:", details)
+      }
+    } catch (error) {
+      console.log("[v0] CRM delete sync exception:", error)
+    }
+  }
+
   const handleAddFile = async (name: string, type: "document" | "image" | "video" | "archive") => {
     const createdFile = await addFile(name, type)
     if (!createdFile) return false
@@ -209,6 +255,17 @@ export default function FileManagerApp() {
     if (createdFile?.id) {
       await createTransfer(createdFile.id, "upload")
       await createFinishedSyncTask()
+      await sendFileToCrm({
+        fileId: createdFile.id,
+        fileName: createdFile.name,
+        fileType: createdFile.type,
+        sizeBytes: 0,
+        path: `/${createdFile.name}`,
+        userEmail,
+        deviceName,
+        uploadedAt: new Date().toISOString(),
+        syncStatus: "done",
+      })
     }
 
     await Promise.all([refreshFiles(), loadContextData()])
@@ -232,6 +289,17 @@ export default function FileManagerApp() {
       if (createdFile?.id) {
         await createTransfer(createdFile.id, "upload")
         await createFinishedSyncTask()
+        await sendFileToCrm({
+          fileId: createdFile.id,
+          fileName: createdFile.name,
+          fileType: createdFile.type,
+          sizeBytes: file.size,
+          path: `/uploads/${file.name}`,
+          userEmail,
+          deviceName,
+          uploadedAt: new Date().toISOString(),
+          syncStatus: "done",
+        })
       }
 
       await Promise.all([refreshFiles(), loadContextData()])
@@ -252,6 +320,7 @@ export default function FileManagerApp() {
 
   const handleDeleteFile = async (file: FileItem) => {
     await deleteFile(file.id)
+    void deleteFileInCrm(file.id)
     setIsFileViewModalOpen(false)
     setSelectedFile(null)
     await Promise.all([refreshFiles(), loadContextData()])
